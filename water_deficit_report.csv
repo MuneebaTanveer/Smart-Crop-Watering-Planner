@@ -1,0 +1,4 @@
+Crop,Average Soil Moisture,Target Soil Moisture,Daily Water Requirement (mm),Moisture Deficit (%),Recommendation
+Wheat,36.74,40,5.0,3.26,Irrigation Required
+Rice,35.62,50,8.0,14.38,Irrigation Required
+Cotton,39.52,45,6.0,5.48,Irrigation Required
