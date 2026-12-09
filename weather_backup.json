@@ -1,11 +1,11 @@
 {
     "source": "Open-Meteo API",
-    "saved_at": "2026-12-09T17:26:11.576337",
+    "saved_at": "2026-12-09T22:46:14.009229",
     "weather": {
-        "time": "2026-12-09T17:15",
+        "time": "2026-12-09T22:45",
         "interval": 900,
-        "temperature_2m": 21.3,
-        "relative_humidity_2m": 51,
-        "wind_speed_10m": 11.0
+        "temperature_2m": 16.5,
+        "relative_humidity_2m": 82,
+        "wind_speed_10m": 12.0
     }
 }

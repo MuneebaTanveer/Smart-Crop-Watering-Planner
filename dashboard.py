@@ -3,9 +3,8 @@ import streamlit as st
 import pandas as pd
 import requests
 import json
+import base64
 from pathlib import Path
-from datetime import date
-import matplotlib.pyplot as plt
 
 st.set_page_config(
     page_title="Smart Crop Watering Planner",
@@ -13,376 +12,805 @@ st.set_page_config(
     layout="wide"
 )
 
-folder = Path(__file__).parent
+BASE = Path(__file__).parent
+HERO = BASE / "farm_hero.png"
 
-st.title("🌱 Smart Crop Watering Planner")
-st.write("Monitor farm water usage, weather conditions and irrigation costs.")
 
-# LOAD PROJECT DATA
+def read_csv(filename):
+    path = BASE / filename
+    try:
+        return pd.read_csv(path) if path.exists() else pd.DataFrame()
+    except Exception:
+        return pd.DataFrame()
 
-def load_csv(filename):
-    file_path = folder / filename
-    if file_path.exists():
-        return pd.read_csv(file_path)
-    return pd.DataFrame()
 
-farm_data = load_csv("cleaned_farm_data.csv")
-crop_data = load_csv("crop_analysis.csv")
-daily_data = load_csv("daily_water_usage.csv")
-cost_data = load_csv("irrigation_cost_comparison.csv")
-deficit_data = load_csv("water_deficit_report.csv")
+def read_json(filename):
+    path = BASE / filename
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except Exception:
+        return {}
 
-# FARM SUMMARY
 
-st.header("🌾 Farm Summary")
+farm = read_csv("cleaned_farm_data.csv")
+original = read_csv("farm_data.csv")
+regex = read_csv("regex_validated_data.csv")
+crops = read_csv("crop_analysis.csv")
+daily = read_csv("daily_water_usage.csv")
+costs = read_csv("irrigation_cost_comparison.csv")
+deficits = read_csv("water_deficit_report.csv")
+weather_backup = read_json("weather_backup.json")
 
-if not farm_data.empty:
-    total_records = len(farm_data)
-    total_water = farm_data["water_liters"].sum()
-    total_runtime = farm_data["runtime_hours"].sum()
 
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Total Records", f"{total_records}")
-    col2.metric("Total Water Used", f"{total_water:,.0f} L")
-    col3.metric("Pump Runtime", f"{total_runtime:,.2f} Hours")
-else:
-    st.warning("Cleaned farm data file is missing or empty.")
+def find_column(df, options):
+    for name in options:
+        if name in df.columns:
+            return name
+    return None
 
-# DATA HEALTH REPORT
 
-st.divider()
-st.header("📊 Data Health Report")
+def get_value(data, keys):
+    if isinstance(data, dict):
+        for key in keys:
+            if key in data and data[key] is not None:
+                return data[key]
+        for value in data.values():
+            result = get_value(value, keys)
+            if result != "Not available":
+                return result
+    elif isinstance(data, list):
+        for item in data:
+            result = get_value(item, keys)
+            if result != "Not available":
+                return result
+    return "Not available"
 
-original_file = folder / "farm_data.csv"
-regex_file = folder / "regex_validated_data.csv"
-cleaned_file = folder / "cleaned_farm_data.csv"
-backup_file = folder / "weather_backup.json"
 
-try:
-    original_rows = len(pd.read_csv(original_file))
-    regex_rows = len(pd.read_csv(regex_file))
-    cleaned_rows = len(pd.read_csv(cleaned_file))
-
-    regex_rejected = original_rows - regex_rows
-    pandas_removed = regex_rows - cleaned_rows
-
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Original Records", original_rows)
-    col2.metric("Regex Rejected", regex_rejected)
-    col3.metric("Pandas Removed", pandas_removed)
-
-    col4, col5 = st.columns(2)
-    col4.metric("Final Cleaned Records", cleaned_rows)
-
-    if backup_file.exists():
-        col5.metric("Weather Backup", "Available")
-    else:
-        col5.metric("Weather Backup", "Not Available")
-
-except (FileNotFoundError, pd.errors.EmptyDataError):
-    st.warning("Some data health files are missing or empty.")
-
-# CROP WATER CONSUMPTION
-
-st.divider()
-st.header("🌱 Crop-wise Water Consumption")
-
-if not crop_data.empty:
-    st.bar_chart(
-        crop_data.set_index("crop")["total_water"]
-    )
-else:
-    st.info("Crop analysis data is not available.")
-
-# DAILY WATER USAGE
-
-st.divider()
-st.header("📈 Daily Water Usage")
-
-if not daily_data.empty:
-    st.line_chart(daily_data)
-else:
-    st.info("Daily water usage data is not available.")
-
-# IRRIGATION COST COMPARISON
-
-st.divider()
-st.header("💰 Irrigation Cost Comparison")
-
-if not cost_data.empty:
-    st.dataframe(cost_data, use_container_width=True)
-
-    numeric_columns = cost_data.select_dtypes(
-        include="number"
-    ).columns.tolist()
-
-    if numeric_columns:
-        st.bar_chart(cost_data[numeric_columns])
-else:
-    st.info("Run cost_calculator.py first to generate the cost report.")
-
-# WATER DEFICIT REPORT
-
-st.divider()
-st.header("💧 Crop Water Deficit Report")
-
-if not deficit_data.empty:
-    st.dataframe(deficit_data, use_container_width=True)
-else:
-    st.info("Run water_calculator.py first to generate the water deficit report.")
-
-# WEATHER INFORMATION
-
-st.divider()
-st.header("🌤️ Weather Information")
-
-try:
-    with open(backup_file, "r") as file:
-        weather = json.load(file)
-
-    st.json(weather)
-
-except (FileNotFoundError, json.JSONDecodeError):
-    st.warning("Weather backup is not available.")
-
-# RAIN FORECAST AND SMART WATERING ADVISOR
-
-st.divider()
-st.header("🌧️ 3-Day Rain Forecast & Smart Watering Advisor")
-
-st.caption(
-    "Forecast location currently uses the sample coordinates "
-    "29.3956, 71.6836. Update these for your actual farm location."
+hero64 = (
+    base64.b64encode(HERO.read_bytes()).decode()
+    if HERO.exists() else ""
 )
 
-if st.button("Get Latest Rain Forecast"):
-    latitude = 29.3956
-    longitude = 71.6836
+if hero64:
+    hero_background = (
+        'background-image:linear-gradient('
+        '90deg,rgba(0,40,22,.88),'
+        'rgba(0,65,35,.48),rgba(0,40,20,.12)),'
+        f'url("data:image/png;base64,{hero64}");'
+    )
+else:
+    hero_background = "background:linear-gradient(120deg,#004326,#16a05a);"
 
-    url = "https://api.open-meteo.com/v1/forecast"
 
-    params = {
-        "latitude": latitude,
-        "longitude": longitude,
-        "daily": [
-            "precipitation_sum",
-            "precipitation_probability_max"
+st.markdown(f"""
+<style>
+.stApp,
+[data-testid="stAppViewContainer"],
+[data-testid="stMain"] {{
+    background: #edf7ef !important;
+}}
+
+[data-testid="stSidebar"] {{
+    background: linear-gradient(180deg,#003b25,#00633b) !important;
+}}
+
+[data-testid="stSidebar"] * {{
+    color: white !important;
+}}
+
+.block-container {{
+    max-width: 1650px;
+    padding-top: 1.2rem;
+}}
+
+.hero {{
+    {hero_background}
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    min-height: 245px;
+    border-radius: 20px;
+    padding: 28px 32px;
+    color: white;
+    margin-bottom: 20px;
+    box-shadow: 0 8px 24px rgba(0,55,30,.18);
+}}
+
+.hero h1 {{
+    color: white;
+    font-size: 45px;
+    font-weight: 850;
+    margin: 0;
+}}
+
+.hero h2 {{
+    color: #baff65;
+    font-size: 30px;
+    margin: 0 0 12px;
+}}
+
+.hero p {{
+    color: white;
+    font-size: 16px;
+}}
+
+.kpi {{
+    background: white;
+    border: 1px solid #ccebd7;
+    border-left: 6px solid #24b86b;
+    border-radius: 17px;
+    padding: 18px 20px;
+    min-height: 120px;
+    box-shadow: 0 5px 16px rgba(0,70,35,.08);
+}}
+
+.kpi-label {{
+    color: #456b55;
+    font-size: 14px;
+}}
+
+.kpi-value {{
+    color: #06452b;
+    font-size: 30px;
+    font-weight: 850;
+    margin-top: 8px;
+}}
+
+.card-title {{
+    font-size: 20px;
+    font-weight: 800;
+    color: #06472c;
+    margin-bottom: 12px;
+}}
+
+div[data-testid="stVerticalBlockBorderWrapper"] {{
+    background: white;
+    border: 1px solid #d0ead9;
+    border-radius: 17px;
+    box-shadow: 0 5px 16px rgba(0,70,35,.07);
+}}
+
+.stButton>button,
+.stDownloadButton>button {{
+    background: #078b4b;
+    color: white;
+    border: 0;
+    border-radius: 9px;
+    font-weight: 700;
+}}
+
+.stButton>button:hover,
+.stDownloadButton>button:hover {{
+    background: #005c34;
+    color: white;
+}}
+
+h1, h2, h3 {{
+    color: #06452b;
+}}
+
+footer {{
+    visibility: hidden;
+}}
+</style>
+""", unsafe_allow_html=True)
+
+
+# SIDEBAR NAVIGATION
+
+with st.sidebar:
+
+    st.markdown("""
+    <div style='text-align:center;padding:12px 0 20px'>
+        <div style='font-size:48px'>🌱💧</div>
+        <div style='font-size:22px;font-weight:850'>Smart Crop</div>
+        <div style='font-weight:650;color:#caff87'>
+            Watering Planner
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("---")
+    st.markdown("### NAVIGATION")
+
+    selected_page = st.radio(
+        "Select Page",
+        [
+            "Dashboard",
+            "Crop Analysis",
+            "Weather",
+            "Irrigation",
+            "Cost Calculator",
+            "Data Health",
+            "CSV Upload"
         ],
-        "forecast_days": 3,
-        "timezone": "auto"
-    }
+        label_visibility="collapsed"
+    )
 
-    try:
-        response = requests.get(
-            url,
-            params=params,
-            timeout=15
+    st.markdown("---")
+    st.caption("Smart Irrigation Management System")
+
+
+# COMMON HEADER
+
+st.markdown("""
+<div class="hero">
+    <div style="float:right;background:#078b4b;
+    padding:9px 15px;border-radius:25px;font-weight:700">
+        🟢 System Ready
+    </div>
+    <h1>Smart Crop 🌱</h1>
+    <h2>Watering Planner</h2>
+    <p><b>Smart Irrigation Management System</b></p>
+    <p>Monitor farm water usage, weather conditions, crop needs,</p>
+    <p>and irrigation costs for smarter farming.</p>
+</div>
+""", unsafe_allow_html=True)
+
+
+# DASHBOARD PAGE
+
+if selected_page == "Dashboard":
+
+    st.subheader("📊 Farm Overview")
+
+    water_col = find_column(
+        farm,
+        ["water_liters", "water_used", "water"]
+    )
+
+    runtime_col = find_column(
+        farm,
+        ["runtime_hours", "runtime", "pump_runtime"]
+    )
+
+    total_water = (
+        farm[water_col].sum()
+        if water_col else 0
+    )
+
+    total_runtime = (
+        farm[runtime_col].sum()
+        if runtime_col else 0
+    )
+
+    a, b, c = st.columns(3)
+
+    cards = [
+        (a, "📋 Total Records", f"{len(farm):,}"),
+        (b, "💧 Total Water Used", f"{total_water:,.0f} L"),
+        (c, "🚜 Pump Runtime", f"{total_runtime:,.2f} Hours")
+    ]
+
+    for col, label, value in cards:
+        with col:
+            st.markdown(f"""
+            <div class="kpi">
+                <div class="kpi-label">{label}</div>
+                <div class="kpi-value">{value}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+    st.write("")
+
+    left, right = st.columns(2)
+
+    with left:
+        with st.container(border=True):
+
+            st.markdown(
+                "<div class='card-title'>🌿 Crop-wise Water Consumption</div>",
+                unsafe_allow_html=True
+            )
+
+            crop_col = find_column(crops, ["crop", "Crop"])
+            amount_col = find_column(
+                crops,
+                ["total_water", "water_liters",
+                 "total_water_liters", "Total Water"]
+            )
+
+            if crop_col and amount_col:
+                chart = crops[[crop_col, amount_col]].set_index(crop_col)
+                st.bar_chart(chart, color="#159b55")
+            elif not crops.empty:
+                st.dataframe(crops, hide_index=True, width="stretch")
+            else:
+                st.info("Crop analysis data not found.")
+
+    with right:
+        with st.container(border=True):
+
+            st.markdown(
+                "<div class='card-title'>📈 Daily Water Usage</div>",
+                unsafe_allow_html=True
+            )
+
+            date_col = find_column(
+                daily, ["date", "Date", "timestamp"]
+            )
+            daily_col = find_column(
+                daily,
+                ["total_water", "water_liters",
+                 "total_water_liters", "water_usage"]
+            )
+
+            if date_col and daily_col:
+                chart = daily[[date_col, daily_col]].set_index(date_col)
+                st.line_chart(chart, color="#159b55")
+            elif not daily.empty:
+                numeric = daily.select_dtypes(include="number")
+                if not numeric.empty:
+                    st.line_chart(numeric)
+                else:
+                    st.dataframe(daily, width="stretch")
+            else:
+                st.info("Daily usage data not found.")
+
+    st.write("")
+
+    with st.container(border=True):
+        st.markdown(
+            "<div class='card-title'>🌧 Rain Forecast & Advice</div>",
+            unsafe_allow_html=True
         )
-        response.raise_for_status()
 
-        rain_data = response.json()
-        daily = rain_data["daily"]
+        if st.button("Get Latest Rain Forecast"):
 
-        rain_df = pd.DataFrame({
-            "Date": daily["time"],
-            "Rainfall (mm)": daily["precipitation_sum"],
-            "Rain Probability (%)":
-                daily["precipitation_probability_max"]
-        })
+            try:
+                params = {
+                    "latitude": 29.3956,
+                    "longitude": 71.6836,
+                    "daily": [
+                        "precipitation_sum",
+                        "precipitation_probability_max"
+                    ],
+                    "forecast_days": 3,
+                    "timezone": "auto"
+                }
 
-        st.dataframe(rain_df, use_container_width=True)
+                response = requests.get(
+                    "https://api.open-meteo.com/v1/forecast",
+                    params=params,
+                    timeout=15
+                )
+                response.raise_for_status()
 
-        st.subheader("Rainfall Forecast")
-        st.bar_chart(
-            rain_df.set_index("Date")["Rainfall (mm)"]
+                data = response.json()["daily"]
+
+                st.session_state["rain_forecast"] = pd.DataFrame({
+                    "Date": data["time"],
+                    "Rainfall (mm)": data["precipitation_sum"],
+                    "Rain Probability (%)":
+                        data["precipitation_probability_max"]
+                })
+
+            except Exception as error:
+                st.error(f"Weather error: {error}")
+
+        if "rain_forecast" in st.session_state:
+
+            rain = st.session_state["rain_forecast"]
+
+            st.dataframe(
+                rain,
+                hide_index=True,
+                width="stretch"
+            )
+
+            for _, row in rain.iterrows():
+                if (
+                    row["Rain Probability (%)"] >= 60
+                    and row["Rainfall (mm)"] >= 2
+                ):
+                    st.warning(
+                        f"{row['Date']}: Rain expected. "
+                        "Consider delaying irrigation."
+                    )
+                else:
+                    st.info(
+                        f"{row['Date']}: Check soil moisture before watering."
+                    )
+
+
+# CROP ANALYSIS PAGE
+
+elif selected_page == "Crop Analysis":
+
+    st.title("🌿 Crop Analysis")
+    st.write("Crop-wise water consumption and farming data.")
+
+    if not crops.empty:
+        st.dataframe(crops, hide_index=True, width="stretch")
+
+        crop_col = find_column(crops, ["crop", "Crop"])
+        amount_col = find_column(
+            crops,
+            ["total_water", "water_liters",
+             "total_water_liters", "Total Water"]
         )
 
-        st.subheader("Smart Watering Advice")
+        if crop_col and amount_col:
+            chart = crops[[crop_col, amount_col]].set_index(crop_col)
+            st.subheader("Crop Water Consumption Chart")
+            st.bar_chart(chart, color="#159b55")
 
-        for _, row in rain_df.iterrows():
+        st.download_button(
+            "Download Crop Analysis",
+            crops.to_csv(index=False),
+            "crop_analysis.csv",
+            "text/csv"
+        )
+    else:
+        st.warning("crop_analysis.csv file not found.")
+
+
+# WEATHER PAGE
+
+elif selected_page == "Weather":
+
+    st.title("🌤 Weather Forecast")
+
+    if st.button("Fetch 3-Day Weather Forecast"):
+
+        try:
+            params = {
+                "latitude": 29.3956,
+                "longitude": 71.6836,
+                "daily": [
+                    "precipitation_sum",
+                    "precipitation_probability_max"
+                ],
+                "forecast_days": 3,
+                "timezone": "auto"
+            }
+
+            response = requests.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params=params,
+                timeout=15
+            )
+            response.raise_for_status()
+
+            data = response.json()["daily"]
+
+            st.session_state["rain_forecast"] = pd.DataFrame({
+                "Date": data["time"],
+                "Rainfall (mm)": data["precipitation_sum"],
+                "Rain Probability (%)":
+                    data["precipitation_probability_max"]
+            })
+
+        except Exception as error:
+            st.error(f"Weather unavailable: {error}")
+
+    if "rain_forecast" in st.session_state:
+
+        rain = st.session_state["rain_forecast"]
+
+        st.dataframe(
+            rain,
+            hide_index=True,
+            width="stretch"
+        )
+
+        st.subheader("Watering Recommendations")
+
+        for _, row in rain.iterrows():
+
             if (
                 row["Rain Probability (%)"] >= 60
                 and row["Rainfall (mm)"] >= 2
             ):
                 st.warning(
-                    f'{row["Date"]}: Rain is expected. '
-                    "Consider delaying irrigation and checking soil moisture."
+                    f"{row['Date']}: Rain expected. "
+                    "Consider delaying watering."
                 )
             else:
-                st.info(
-                    f'{row["Date"]}: Check soil moisture before irrigation.'
+                st.success(
+                    f"{row['Date']}: Check soil moisture before watering."
                 )
 
-    except (requests.RequestException, KeyError, ValueError) as error:
-        st.error(f"Unable to fetch rain forecast: {error}")
+    st.subheader("Saved Weather Backup")
 
-# WHAT-IF COST CALCULATOR
+    if weather_backup:
+        st.json(weather_backup, expanded=False)
+    else:
+        st.info("No saved weather backup found.")
 
-st.divider()
-st.header("🧮 What-If Irrigation Cost Calculator")
 
-st.write(
-    "Adjust the values below to compare diesel, solar and canal irrigation costs."
-)
+# IRRIGATION PAGE
 
-col1, col2 = st.columns(2)
+elif selected_page == "Irrigation":
 
-with col1:
-    water_needed = st.slider(
-        "Required Water (Liters)",
-        1000, 100000, 10000, 1000
-    )
+    st.title("💧 Irrigation Management")
+    st.write("Water deficit information for different crops.")
 
-    diesel_price = st.slider(
-        "Diesel Price (Rs/Liter)",
-        100, 500, 280, 10
-    )
+    if not deficits.empty:
 
-    diesel_consumption = st.slider(
-        "Diesel Consumption (Liter/Hour)",
-        0.5, 5.0, 1.5, 0.1
-    )
-
-with col2:
-    pump_flow = st.slider(
-        "Pump Output (Liters/Hour)",
-        100, 10000, 2000, 100
-    )
-
-    irrigation_days = st.slider(
-        "Irrigation Days",
-        1, 120, 30
-    )
-
-    solar_maintenance = st.slider(
-        "Solar Maintenance Cost (Rs/Day)",
-        0, 5000, 50, 50
-    )
-
-    canal_cost = st.slider(
-        "Canal Water Cost (Rs/Day)",
-        0, 2000, 200, 10
-    )
-
-pumping_hours = water_needed / pump_flow
-
-diesel_cost = (
-    pumping_hours
-    * diesel_consumption
-    * diesel_price
-    * irrigation_days
-)
-
-solar_cost = solar_maintenance * irrigation_days
-canal_total_cost = canal_cost * irrigation_days
-
-col1, col2, col3 = st.columns(3)
-
-col1.metric(
-    "Diesel Cost",
-    f"Rs. {diesel_cost:,.2f}"
-)
-
-col2.metric(
-    "Solar Cost",
-    f"Rs. {solar_cost:,.2f}"
-)
-
-col3.metric(
-    "Canal Cost",
-    f"Rs. {canal_total_cost:,.2f}"
-)
-
-st.subheader("Cost Comparison")
-
-comparison_df = pd.DataFrame({
-    "Irrigation Method": ["Diesel", "Solar", "Canal"],
-    "Total Cost (Rs)": [
-        diesel_cost,
-        solar_cost,
-        canal_total_cost
-    ]
-})
-
-st.bar_chart(
-    comparison_df.set_index("Irrigation Method")
-)
-
-st.subheader("Cost Saving")
-
-if solar_cost < diesel_cost:
-    savings = diesel_cost - solar_cost
-    st.success(
-        f"Solar irrigation saves Rs. {savings:,.2f} "
-        "compared with diesel."
-    )
-else:
-    st.info(
-        "With the selected values, solar irrigation "
-        "does not show a saving compared with diesel."
-    )
-
-st.caption(
-    "Note: This is a simplified operating-cost comparison. "
-    "Solar installation cost and equipment depreciation are not included."
-)
-
-# CSV UPLOAD AND SUMMARY DOWNLOAD
-
-st.divider()
-st.header("📂 Upload Your Own Farm CSV")
-
-uploaded_file = st.file_uploader(
-    "Upload a CSV file",
-    type=["csv"]
-)
-
-if uploaded_file is not None:
-    try:
-        uploaded_data = pd.read_csv(uploaded_file)
-
-        st.subheader("Uploaded CSV Preview")
         st.dataframe(
-            uploaded_data.head(10),
-            use_container_width=True
+            deficits,
+            hide_index=True,
+            width="stretch"
         )
-
-        st.subheader("CSV Data Summary")
-
-        st.write("Total Rows:", len(uploaded_data))
-        st.write("Total Columns:", len(uploaded_data.columns))
-        st.write(
-            "Missing Values:",
-            int(uploaded_data.isnull().sum().sum())
-        )
-
-        st.write("Column Information")
-        st.dataframe(
-            uploaded_data.describe(include="all").transpose(),
-            use_container_width=True
-        )
-
-        summary_csv = uploaded_data.describe(
-            include="all"
-        ).transpose().to_csv()
 
         st.download_button(
-            label="⬇️ Download CSV Summary",
-            data=summary_csv,
-            file_name="farm_data_summary.csv",
-            mime="text/csv"
+            "Download Water Deficit Report",
+            deficits.to_csv(index=False),
+            "water_deficit_report.csv",
+            "text/csv"
         )
 
-    except (pd.errors.ParserError, UnicodeDecodeError, ValueError) as error:
-        st.error(f"Unable to read uploaded CSV: {error}")
+    else:
+        st.warning(
+            "Water deficit report not found. "
+            "Run water_calculator.py first."
+        )
 
-    except Exception as error:
-        st.error(f"An unexpected error occurred: {error}")
+    st.subheader("Farm Water Usage")
+
+    if not farm.empty:
+        st.dataframe(
+            farm.head(20),
+            hide_index=True,
+            width="stretch"
+        )
+
+
+# COST CALCULATOR PAGE
+
+elif selected_page == "Cost Calculator":
+
+    st.title("💰 Irrigation Cost Calculator")
+
+    st.write(
+        "Compare estimated operating costs of diesel, solar and canal irrigation."
+    )
+
+    with st.container(border=True):
+
+        st.subheader("What-If Calculator")
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+
+            litres = st.number_input(
+                "Required Water (Liters)",
+                min_value=1000,
+                max_value=100000,
+                value=10000,
+                step=1000
+            )
+
+            diesel_price = st.number_input(
+                "Diesel Price (Rs/L)",
+                min_value=100,
+                max_value=500,
+                value=280
+            )
+
+            diesel_use = st.number_input(
+                "Diesel Use (L/hour)",
+                min_value=0.5,
+                max_value=5.0,
+                value=1.5
+            )
+
+            pump_flow = st.number_input(
+                "Pump Output (L/hour)",
+                min_value=100,
+                max_value=10000,
+                value=2000
+            )
+
+        with col2:
+
+            days = st.number_input(
+                "Irrigation Days",
+                min_value=1,
+                max_value=120,
+                value=30
+            )
+
+            solar_day = st.number_input(
+                "Solar Maintenance Cost (Rs/day)",
+                min_value=0,
+                max_value=5000,
+                value=50
+            )
+
+            canal_day = st.number_input(
+                "Canal Cost (Rs/day)",
+                min_value=0,
+                max_value=2000,
+                value=200
+            )
+
+        hours = litres / pump_flow
+
+        diesel_total = hours * diesel_use * diesel_price * days
+        solar_total = solar_day * days
+        canal_total = canal_day * days
+
+        st.subheader("Estimated Cost Results")
+
+        x, y, z = st.columns(3)
+
+        x.metric("Diesel Cost", f"Rs {diesel_total:,.0f}")
+        y.metric("Solar Cost", f"Rs {solar_total:,.0f}")
+        z.metric("Canal Cost", f"Rs {canal_total:,.0f}")
+
+        if solar_total < diesel_total:
+            st.success(
+                f"Estimated solar operating-cost saving: "
+                f"Rs {diesel_total - solar_total:,.0f}"
+            )
+
+        st.caption(
+            "Simplified operating-cost estimate. "
+            "Solar installation cost is not included."
+        )
+
+    st.divider()
+
+    st.subheader("📊 Cost Comparison Chart")
+
+    chart_data = pd.DataFrame({
+        "Irrigation Method": ["Diesel", "Solar", "Canal"],
+        "Estimated Cost (Rs)": [
+            diesel_total,
+            solar_total,
+            canal_total
+        ]
+    })
+
+    st.bar_chart(
+        chart_data,
+        x="Irrigation Method",
+        y="Estimated Cost (Rs)",
+        color="#2E8B57"
+    )
+
+    st.subheader("Saved Cost Comparison")
+
+    if not costs.empty:
+
+        st.dataframe(
+            costs,
+            hide_index=True,
+            width="stretch"
+        )
+
+        st.download_button(
+            "Download Cost Report",
+            costs.to_csv(index=False),
+            "irrigation_cost_comparison.csv",
+            "text/csv"
+        )
+
+    else:
+        st.info("No saved cost comparison file found.")
+
+
+
+# DATA HEALTH PAGE
+
+elif selected_page == "Data Health":
+
+    st.title("🛡 Data Health & Cleaning Report")
+
+    regex_rejected = max(len(original) - len(regex), 0)
+    pandas_removed = max(len(regex) - len(farm), 0)
+
+    a, b, c, d = st.columns(4)
+
+    a.metric("Original Records", len(original))
+    b.metric("Regex Rejected", regex_rejected)
+    c.metric("Pandas Removed", pandas_removed)
+    d.metric("Final Cleaned", len(farm))
+
+    st.subheader("Data Source Status")
+
+    backup_exists = (BASE / "weather_backup.json").exists()
+
+    if backup_exists:
+        st.success("Weather backup file is available.")
+    else:
+        st.warning("Weather backup file is not available.")
+
+    st.subheader("Cleaned Farm Data")
+
+    if not farm.empty:
+        st.dataframe(
+            farm,
+            hide_index=True,
+            width="stretch"
+        )
+
+        st.download_button(
+            "Download Cleaned Data",
+            farm.to_csv(index=False),
+            "cleaned_farm_data.csv",
+            "text/csv"
+        )
+    else:
+        st.warning("Cleaned farm data file not found.")
+
+
+# CSV UPLOAD PAGE
+
+elif selected_page == "CSV Upload":
+
+    st.title("📂 CSV Upload & Summary")
+
+    st.write(
+        "Upload a farm CSV file to preview records and download its summary."
+    )
+
+    uploaded_file = st.file_uploader(
+        "Choose CSV file",
+        type=["csv"]
+    )
+
+    if uploaded_file is not None:
+
+        try:
+
+            uploaded_data = pd.read_csv(uploaded_file)
+
+            st.success("CSV file uploaded successfully!")
+
+            st.subheader("Uploaded Data Preview")
+
+            st.dataframe(
+                uploaded_data.head(20),
+                hide_index=True,
+                width="stretch"
+            )
+
+            a, b, c = st.columns(3)
+
+            a.metric("Total Rows", len(uploaded_data))
+            b.metric("Total Columns", len(uploaded_data.columns))
+            c.metric(
+                "Missing Values",
+                int(uploaded_data.isna().sum().sum())
+            )
+
+            st.subheader("Statistical Summary")
+
+            summary = uploaded_data.describe(
+                include="all"
+            ).transpose()
+
+            st.dataframe(
+                summary,
+                width="stretch"
+            )
+
+            st.download_button(
+                "Download CSV Summary",
+                summary.to_csv(),
+                "farm_data_summary.csv",
+                "text/csv"
+            )
+
+        except Exception as error:
+            st.error(f"Could not read CSV file: {error}")
+
+    else:
+        st.info("Please upload a CSV file to continue.")
+
 
 # FOOTER
 
-st.divider()
-st.caption(
-    "Smart Crop Watering Planner | Python | Streamlit | "
-    "Pandas | NumPy | Matplotlib | Open-Meteo API"
-)
+st.markdown("""
+<hr>
+<div style='text-align:center;color:#286447;
+padding:15px;font-weight:650'>
+🌱 Smart Crop Watering Planner
+<br>
+Python · Streamlit · Pandas · Open-Meteo
+</div>
+""", unsafe_allow_html=True)
